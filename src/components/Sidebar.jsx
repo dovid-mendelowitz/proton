@@ -8,6 +8,7 @@ const NAV_ITEMS = [
   { id: 'import',       icon: '📥', label: 'ייבוא מהבנק',    group: 'כללי' },
   { id: 'categorize',   icon: '🏷️', label: 'סיווג תנועות',   group: 'כללי' },
   { id: 'budget',       icon: '📊', label: 'תכנון תקציב',    group: 'ניהול שוטף' },
+  { id: 'forecast',     icon: '🔮', label: 'תחזית תזרים',    group: 'ניהול שוטף' },
   { id: 'maaser',       icon: '🕍', label: 'מעשרות',         group: 'ניהול שוטף' },
   { id: 'recurring',    icon: '🔄', label: 'תשלומים והו"ק',  group: 'התחייבויות' },
   { id: 'loans',        icon: '📉', label: 'הלוואות',        group: 'התחייבויות' },
