@@ -66,11 +66,21 @@ function generateAmortization(loan) {
 }
 
 // מחזיר את אינדקס החודש הנוכחי בלוח הסילוקין (0-based), לפי הפרש חודשים קלנדריים מתאריך התשלום הראשון.
-function getCurrentMonthIndex(loan) {
-  const today = new Date()
+function getCurrentMonthIndex(loan, today = new Date()) {
   const start = parseLocalDate(loan.first_payment_date)
   const months = (today.getFullYear() - start.getFullYear()) * 12 + (today.getMonth() - start.getMonth())
   return Math.max(0, Math.min(months, loan.duration_months - 1))
 }
 
-module.exports = { generateAmortization, getCurrentMonthIndex }
+// יתרת הקרן הנוכחית של הלוואה: 0 אחרי התשלום האחרון (לפני כן ההלוואה נספרה כחוב עד שהועברה לארכיון).
+function getOutstandingPrincipal(loan, today = new Date()) {
+  if (!loan.first_payment_date) return loan.total_amount
+  const schedule = generateAmortization(loan)
+  if (!schedule.length) return 0
+  const last = schedule[schedule.length - 1]
+  const todayStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`
+  if (todayStr > last.date) return 0
+  return schedule[getCurrentMonthIndex(loan, today)]?.opening_principal ?? loan.total_amount
+}
+
+module.exports = { generateAmortization, getCurrentMonthIndex, getOutstandingPrincipal }

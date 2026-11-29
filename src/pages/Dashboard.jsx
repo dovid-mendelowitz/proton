@@ -2,7 +2,7 @@ const React = require('react')
 const { useState, useEffect, useMemo } = React
 const db = require('../db/index.js')
 const { getDateColumn } = require('../db/index.js')
-const { generateAmortization, getCurrentMonthIndex } = require('../lib/loanAmortization.js')
+const { computeNetWorth } = require('../lib/netWorth.js')
 const { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, LineChart, Line, PieChart, Pie, Cell, Legend } = require('recharts')
 
 function Dashboard({ selectedMonth, setSelectedMonth }) {
@@ -59,36 +59,10 @@ function Dashboard({ selectedMonth, setSelectedMonth }) {
       LIMIT 6
     `).all(selectedMonth)
 
-    // שווי נקי
-    const allAccounts = db.prepare("SELECT * FROM Accounts WHERE is_active=1").all()
-    let totalAssets = 0
-    for (const acc of allAccounts) {
-      if (acc.type === 'Credit_Card') continue
-      const bal = acc.current_balance ?? 0
-      if (bal > 0) totalAssets += bal
-    }
-    try {
-      const assets = db.prepare("SELECT SUM(current_value * COALESCE(quantity,1)) as v FROM Assets WHERE is_active=1").get()
-      totalAssets += assets?.v || 0
-    } catch {}
-
-    const loansTotal = (() => {
-      try {
-        const loans = db.prepare('SELECT * FROM Liabilities WHERE is_active=1').all()
-        return loans.reduce((s, loan) => {
-          const schedule = generateAmortization(loan)
-          const idx = getCurrentMonthIndex(loan)
-          return s + (schedule[idx]?.opening_principal ?? 0)
-        }, 0)
-      } catch { return 0 }
-    })()
-
-    // מוסכמה: current_balance של כרטיס אשראי הוא תמיד "כמה חייבים" (מספר חיובי)
-    const creditDebt = allAccounts
-      .filter(a => a.type === 'Credit_Card')
-      .reduce((s, acc) => s + Math.max(0, acc.current_balance ?? 0), 0)
-
-    const totalLiabilities = loansTotal + creditDebt
+    // שווי נקי — אותו חישוב משותף כמו במסך "שווי נקי" (כולל חובות לא-רשמיים, מינוס בנק ומחירי שוק שמורים)
+    const worth = computeNetWorth(db)
+    const totalAssets = worth.totalAssets
+    const totalLiabilities = worth.totalLiabilities
 
     // מעשרות
     const maaserRate = parseFloat(db.prepare(
@@ -137,9 +111,9 @@ function Dashboard({ selectedMonth, setSelectedMonth }) {
     `).all(selectedMonth).map(row => {
       const spent = db.prepare(`
         SELECT COALESCE(SUM(amount),0) as v FROM Transactions
-        WHERE category_id=? AND transaction_type='Expense'
+        WHERE category_id IN (SELECT id FROM Categories WHERE id=? OR parent_id=?) AND transaction_type='Expense'
         AND is_budgetary=1 AND substr(${dateCol},1,7)=?
-      `).get(row.category_id, selectedMonth).v
+      `).get(row.category_id, row.category_id, selectedMonth).v
       return { ...row, spent: Math.round(spent) }
     })
 
@@ -173,7 +147,8 @@ function Dashboard({ selectedMonth, setSelectedMonth }) {
   const budgetPct = data.budgetTotal > 0 ? Math.round((data.expenses / data.budgetTotal) * 100) : 0
   const budgetColor = budgetPct >= 100 ? '#E11D48' : budgetPct >= 80 ? '#F59E0B' : '#10B981'
   const maaserBalance = data.maaserObligation - data.maaserPaid
-  const totalExpenses = data.expByCategory.reduce((s, c) => s + c.total, 0)
+  const donutData = donutMode === 'month' ? data.expByCategory : (data.expByCategory12 || data.expByCategory)
+  const totalExpenses = donutData.reduce((s, c) => s + c.total, 0)
 
   return React.createElement('div', { style: styles.page },
 
@@ -296,12 +271,12 @@ function Dashboard({ selectedMonth, setSelectedMonth }) {
             React.createElement(ResponsiveContainer, { width: '100%', height: 180 },
               React.createElement(PieChart, null,
                 React.createElement(Pie, {
-                  data: (donutMode === 'month' ? data.expByCategory : data.expByCategory12 || data.expByCategory).map(c => ({ name: c.name || 'ללא', value: Math.round(c.total) })),
+                  data: donutData.map(c => ({ name: c.name || 'ללא', value: Math.round(c.total) })),
                   cx: '50%', cy: '50%',
                   innerRadius: 50, outerRadius: 80,
                   dataKey: 'value',
                 },
-                  data.expByCategory.map((cat, i) => {
+                  donutData.map((cat, i) => {
                     const colors = ['#E11D48', '#F59E0B', '#2563EB', '#10B981', '#8B5CF6', '#64748B']
                     return React.createElement(Cell, { key: i, fill: cat.color || colors[i % colors.length] })
                   })
@@ -311,7 +286,7 @@ function Dashboard({ selectedMonth, setSelectedMonth }) {
             ),
             // רשימה
             React.createElement('div', { style: { display: 'flex', flexDirection: 'column', gap: 6 } },
-              (donutMode === 'month' ? data.expByCategory : (data.expByCategory12 || data.expByCategory)).map((cat, i) => {
+              donutData.map((cat, i) => {
                 const colors = ['#E11D48', '#F59E0B', '#2563EB', '#10B981', '#8B5CF6', '#64748B']
                 const color = cat.color || colors[i % colors.length]
                 const pct = totalExpenses > 0 ? Math.round((cat.total / totalExpenses) * 100) : 0

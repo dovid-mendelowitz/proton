@@ -8,6 +8,23 @@ function Budget({ selectedMonth, setSelectedMonth }) {
   const [budgetRows, setBudgetRows] = useState([])
   const [categories, setCategories] = useState([])
   const debounceTimers = React.useRef({})
+  const pendingSaves = React.useRef({})
+
+  function savePlanned(categoryId, period, value) {
+    db.prepare(`
+      INSERT OR REPLACE INTO Budget_Goals (category_id, budget_period, planned_amount)
+      VALUES (?, ?, ?)
+    `).run(categoryId, period, value)
+  }
+
+  // יציאה מהמסך (או מעבר חודש) לפני שעברו 1.5 שניות — שומרים מיד, לא מאבדים
+  React.useEffect(() => () => {
+    Object.values(debounceTimers.current).forEach(clearTimeout)
+    for (const [key, p] of Object.entries(pendingSaves.current)) {
+      try { savePlanned(p.categoryId, p.period, p.value) } catch {}
+      delete pendingSaves.current[key]
+    }
+  }, [])
 
   // רשימת חודשים — 12 אחורה + 12 קדימה
     const months = React.useMemo(() => {
@@ -60,15 +77,15 @@ function Budget({ selectedMonth, setSelectedMonth }) {
       const avg3 = db.prepare(`
         SELECT COALESCE(SUM(amount) / 3.0, 0) as avg
         FROM Transactions
-        WHERE category_id=? AND ${dateCol} BETWEEN ? AND ? AND is_budgetary=1
-      `).get(cat.id, from3, to3)?.avg ?? 0
+        WHERE category_id IN (SELECT id FROM Categories WHERE id=? OR parent_id=?) AND ${dateCol} BETWEEN ? AND ? AND is_budgetary=1
+      `).get(cat.id, cat.id, from3, to3)?.avg ?? 0
 
       // בפועל החודש הנוכחי
       const actual = db.prepare(`
         SELECT COALESCE(SUM(amount), 0) as v
         FROM Transactions
-        WHERE category_id=? AND ${dateCol} LIKE ? AND is_budgetary=1
-      `).get(cat.id, `${selectedMonth}%`)?.v ?? 0
+        WHERE category_id IN (SELECT id FROM Categories WHERE id=? OR parent_id=?) AND ${dateCol} LIKE ? AND is_budgetary=1
+      `).get(cat.id, cat.id, `${selectedMonth}%`)?.v ?? 0
 
       return { ...cat, planned, avg3, actual }
     })
@@ -149,11 +166,12 @@ function Budget({ selectedMonth, setSelectedMonth }) {
     if (debounceTimers.current[categoryId]) {
       clearTimeout(debounceTimers.current[categoryId])
     }
+    const period = `${selectedMonth}-01`
+    const amount = parseFloat(value) || 0
+    pendingSaves.current[`${categoryId}|${period}`] = { categoryId, period, value: amount }
     debounceTimers.current[categoryId] = setTimeout(() => {
-      db.prepare(`
-        INSERT OR REPLACE INTO Budget_Goals (category_id, budget_period, planned_amount)
-        VALUES (?, ?, ?)
-      `).run(categoryId, `${selectedMonth}-01`, parseFloat(value) || 0)
+      savePlanned(categoryId, period, amount)
+      delete pendingSaves.current[`${categoryId}|${period}`]
     }, 1500)
   }
 
@@ -163,6 +181,11 @@ function Budget({ selectedMonth, setSelectedMonth }) {
     d.setMonth(d.getMonth() - 1)
     const prevMonth = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`
 
+    const prevCount = db.prepare('SELECT COUNT(*) AS c FROM Budget_Goals WHERE budget_period=?').get(prevMonth).c
+    if (prevCount === 0) {
+      alert('אין תכנון בחודש הקודם — לא בוצע שכפול והתכנון הנוכחי נשאר כמו שהוא.')
+      return
+    }
     db.prepare('DELETE FROM Budget_Goals WHERE budget_period=?').run(`${selectedMonth}-01`)
     db.prepare(`
       INSERT INTO Budget_Goals (category_id, budget_period, planned_amount)

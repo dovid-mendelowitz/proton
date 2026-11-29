@@ -3,7 +3,7 @@ const React = require('react')
 const { useState, useEffect, useMemo, useRef, useCallback } = React
 const db = require('../db/index.js')
 const { fetchPrices, searchTicker, getUsdToIls } = require('../db/priceService.js')
-const { generateAmortization, getCurrentMonthIndex } = require('../lib/loanAmortization.js')
+const { getOutstandingPrincipal } = require('../lib/loanAmortization.js')
 const { addMonthsClamped, formatLocalDate } = require('../lib/dateUtils.js')
 
 // ─── מיגרציה guard (בטוח לריצה חוזרת) ──────────────────────────────────
@@ -27,10 +27,7 @@ function getAccountBalance(acc) {
 }
 
 function getLoanBalance(loan) {
-  if (!loan.first_payment_date) return loan.total_amount
-  const schedule = generateAmortization(loan)
-  const idx = getCurrentMonthIndex(loan)
-  return schedule[idx]?.opening_principal ?? loan.total_amount
+  return getOutstandingPrincipal(loan)
 }
 
 function getAssetValueIls(asset, priceMap, usdRate) {
