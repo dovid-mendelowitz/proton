@@ -144,6 +144,8 @@ function Categories() {
                 React.createElement('p', { style: styles.catName },
                   cat.name,
                   !cat.is_active && React.createElement('span', { style: styles.inactiveBadge }, ' לא פעיל'),
+                  cat.exclude_budget ? React.createElement('span', { style: styles.inactiveBadge }, ' לא תקציבי') : null,
+                  cat.exclude_maaser ? React.createElement('span', { style: styles.inactiveBadge }, ' לא במעשרות') : null,
                 ),
                 React.createElement('p', { style: styles.catMeta },
                   `${TYPE_LABELS[cat.type] || cat.type} | ${cat.tx_count} תנועות | ${cat.sub_count} תת-קטגוריות`
@@ -187,6 +189,8 @@ function Categories() {
                     React.createElement('p', { style: { ...styles.catName, fontSize: 13 } },
                       sub.name,
                       !sub.is_active && React.createElement('span', { style: styles.inactiveBadge }, ' לא פעיל'),
+                  sub.exclude_budget ? React.createElement('span', { style: styles.inactiveBadge }, ' לא תקציבי') : null,
+                  sub.exclude_maaser ? React.createElement('span', { style: styles.inactiveBadge }, ' לא במעשרות') : null,
                     ),
                     React.createElement('p', { style: styles.catMeta }, `${sub.tx_count} תנועות`),
                   ),
@@ -231,6 +235,8 @@ function CategoryModal({ editCat, parentCat, onClose, onSave }) {
     icon: editCat?.icon ?? '',
     color: editCat?.color ?? '#64748B',
     parent_id: editCat?.parent_id ?? parentCat?.id ?? null,
+    exclude_budget: !!editCat?.exclude_budget,
+    exclude_maaser: !!editCat?.exclude_maaser,
   })
   const [error, setError] = useState('')
   const set = (k, v) => setForm(f => ({ ...f, [k]: v }))
@@ -245,12 +251,34 @@ function CategoryModal({ editCat, parentCat, onClose, onSave }) {
 
     const maxOrder = db.prepare('SELECT MAX(sort_order) as m FROM Categories').get().m || 0
 
+    const exB = form.exclude_budget ? 1 : 0
+    const exM = form.exclude_maaser ? 1 : 0
     if (editCat) {
-      db.prepare('UPDATE Categories SET name=?, type=?, icon=?, color=?, parent_id=? WHERE id=?')
-        .run(form.name.trim(), form.type, form.icon || null, form.color, form.parent_id || null, editCat.id)
+      // סימון חדש על קטגוריה קיימת: שואלים אם לעדכן גם תנועות שכבר נמצאות בה (ובתתי-הקטגוריות שלה)
+      const newlyB = exB && !editCat.exclude_budget
+      const newlyM = exM && !editCat.exclude_maaser
+      let applyExisting = false
+      if (newlyB || newlyM) {
+        const ids = [editCat.id, ...db.prepare('SELECT id FROM Categories WHERE parent_id=?').all(editCat.id).map(r => r.id)]
+        const marks = ids.map(() => '?').join(',')
+        const count = db.prepare(`SELECT COUNT(*) AS c FROM Transactions WHERE category_id IN (${marks})`).get(...ids).c
+        if (count > 0) {
+          applyExisting = confirm(`יש ${count} תנועות קיימות בקטגוריה "${editCat.name}" (כולל תתי-קטגוריות).
+לעדכן גם אותן לפי הסימון החדש?
+
+אישור = לעדכן את התנועות הקיימות
+ביטול = להחיל רק על תנועות חדשות`)
+        }
+        if (applyExisting) {
+          if (newlyB) db.prepare(`UPDATE Transactions SET is_budgetary=0 WHERE category_id IN (${marks})`).run(...ids)
+          if (newlyM) db.prepare(`UPDATE Transactions SET is_maaser_obligated=0 WHERE category_id IN (${marks})`).run(...ids)
+        }
+      }
+      db.prepare('UPDATE Categories SET name=?, type=?, icon=?, color=?, parent_id=?, exclude_budget=?, exclude_maaser=? WHERE id=?')
+        .run(form.name.trim(), form.type, form.icon || null, form.color, form.parent_id || null, exB, exM, editCat.id)
     } else {
-      db.prepare('INSERT INTO Categories (name, type, icon, color, parent_id, is_active, is_system_category, sort_order) VALUES (?, ?, ?, ?, ?, 1, 0, ?)')
-        .run(form.name.trim(), form.type, form.icon || null, form.color, form.parent_id || null, maxOrder + 1)
+      db.prepare('INSERT INTO Categories (name, type, icon, color, parent_id, is_active, is_system_category, sort_order, exclude_budget, exclude_maaser) VALUES (?, ?, ?, ?, ?, 1, 0, ?, ?, ?)')
+        .run(form.name.trim(), form.type, form.icon || null, form.color, form.parent_id || null, maxOrder + 1, exB, exM)
     }
     onSave()
   }
@@ -300,6 +328,16 @@ function CategoryModal({ editCat, parentCat, onClose, onSave }) {
         Field('צבע', React.createElement('div', { style: { display: 'flex', gap: 8, alignItems: 'center' } },
           React.createElement('input', { type: 'color', value: form.color, onChange: e => set('color', e.target.value), style: { width: 40, height: 36, borderRadius: 8, border: '1px solid #E2E8F0', cursor: 'pointer' } }),
           React.createElement('span', { style: { fontSize: 12, color: '#64748B' } }, form.color),
+        )),
+
+        Field('התנהגות תנועות בקטגוריה', React.createElement('div', { style: { display: 'flex', flexDirection: 'column', gap: 6 } },
+          React.createElement('label', { style: { fontSize: 13, color: '#334155', cursor: 'pointer' } },
+            React.createElement('input', { type: 'checkbox', checked: form.exclude_budget, onChange: e => set('exclude_budget', e.target.checked), style: { marginLeft: 8 } }),
+            'לא תקציבי'),
+          React.createElement('label', { style: { fontSize: 13, color: '#334155', cursor: 'pointer' } },
+            React.createElement('input', { type: 'checkbox', checked: form.exclude_maaser, onChange: e => set('exclude_maaser', e.target.checked), style: { marginLeft: 8 } }),
+            'לא נכלל במעשרות'),
+          React.createElement('span', { style: { fontSize: 11, color: '#94A3B8' } }, 'כל תנועה ששויכה לקטגוריה זו תקבל את הסימון אוטומטית.'),
         )),
 
         error && React.createElement('p', { style: { color: '#E11D48', fontSize: 12 } }, error),

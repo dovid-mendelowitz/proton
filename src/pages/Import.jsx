@@ -4,9 +4,11 @@ const db = require('../db/index.js')
 const XLSX = require('xlsx')
 const { parseImportDate: parseDate } = require('../lib/importDateUtils.js')
 const { findScopedMerchantRule } = require('../lib/transactionRules.js')
+const { markDuplicates, cleanRef } = require('../lib/importDedup.js')
+const { detectCardIssuer, suggestCardAccount, getLinkedCard, rememberCardLink } = require('../lib/cardCharges.js')
 
 const HEADER_KEYWORDS = [
-  'תאריך', 'סכום', 'תיאור', 'זכות', 'חובה', 'פעולה',
+  'תאריך', 'סכום', 'תיאור', 'אסמכתא', 'זכות', 'חובה', 'פעולה',
   'בית עסק', 'תאריך ביצוע', 'סכום עסקה', 'שם בית עסק',
   'date', 'amount', 'description', 'credit', 'debit'
 ]
@@ -42,7 +44,7 @@ function getDefaultFallbackMonth() {
 
 const DEFAULT_MAPPING = {
   date_col: '', value_date_col: '', business_col: '',
-  details_col: '', account_col: '',
+  details_col: '', account_col: '', ref_col: '',
   amount_mode: 'single', amount_col: '',
   debit_col: '', credit_col: '',
   amount_type: 'minus_expense',
@@ -215,11 +217,7 @@ function Import({ onNavigate }) {
     const defaultDay = getDefaultDay()
     const fallbackDate = `${fallbackMonth}-${String(defaultDay).padStart(2, '0')}`
 
-    const checkDup = db.prepare(`
-      SELECT id FROM Transactions
-      WHERE account_id=? AND amount=? AND business_entity=?
-      AND ABS(julianday(transaction_date) - julianday(?)) <= 1
-    `)
+    const cardAccounts = accounts.filter(a => a.type === 'Credit_Card')
 
     const noDateCount = { count: 0 }
 
@@ -269,16 +267,29 @@ function Import({ onNavigate }) {
         if (acc) accountId = acc.id
       }
 
-      let isDuplicate = false
-      if (accountId && amount && rawDate) {
-        isDuplicate = !!checkDup.get(accountId, amount, rawBusiness, rawDate)
+      const reference = mapping.ref_col !== '' ? cleanRef(row[mapping.ref_col]) : ''
+
+      // חיוב כרטיס אשראי בעו"ש: קישור שנזכר, או הצעה לפי שם המנפיק
+      let cardIssuer = null
+      let settlesCardId = null
+      let cardRemembered = false
+      if (txType === 'Expense' && rawBusiness) {
+        cardIssuer = detectCardIssuer(rawBusiness)
+        const linked = getLinkedCard(db, rawBusiness)
+        if (linked && cardAccounts.some(a => a.id === linked)) {
+          settlesCardId = linked
+          cardRemembered = true
+          cardIssuer = cardIssuer || 'remembered'
+        } else if (cardIssuer) {
+          settlesCardId = suggestCardAccount(cardIssuer, cardAccounts)
+        }
       }
 
       let categoryId = null
       let categoryName = null
       let autoDetected = false
       let ruleOutOfScope = false
-      if (rawBusiness) {
+      if (rawBusiness && !settlesCardId) {
         const context = { accountId, amount, date: parseDate(rawDateStr) || null }
         const match = findBestRule(rawBusiness, context)
         ruleOutOfScope = match.outOfScope
@@ -292,22 +303,15 @@ function Import({ onNavigate }) {
       return {
         rawDate, rawBusiness, valueDate, details,
         amount, txType, accountId, accountName,
-        isDuplicate, categoryId, categoryName, autoDetected, ruleOutOfScope,
+        isDuplicate: false, reference, cardIssuer, settlesCardId, cardRemembered,
+        categoryId, categoryName, autoDetected, ruleOutOfScope,
         usedFallbackDate: !parseDate(rawDateStr),
       }
     }).filter(r => r.amount > 0)
 
-    // סמן כפילויות גם בתוך הקובץ עצמו — לא רק מול ה-DB (למשל טווחי תאריכים חופפים בין שתי הורדות)
-    const seenInFile = new Set()
-    for (const row of rows) {
-      if (!row.accountId) continue
-      const signature = `${row.accountId}|${row.amount}|${row.rawBusiness}|${row.rawDate}`
-      if (seenInFile.has(signature)) {
-        row.isDuplicate = true
-      } else {
-        seenInFile.add(signature)
-      }
-    }
+    // כפילויות: לפי אסמכתא אם קיימת, אחרת לפי ספירה (N בקובץ מול M שכבר במסד => N-M חדשות).
+    // שורות זהות בתוך אותו קובץ אינן נחשבות כפילות זו של זו.
+    markDuplicates(db, rows)
 
     setReviewRows(rows)
     setStep(2)
@@ -321,21 +325,25 @@ function Import({ onNavigate }) {
     const insertTx = db.prepare(`
       INSERT INTO Transactions
         (transaction_date, value_date, amount, transaction_type, business_entity,
-         description, category_id, account_id, is_budgetary, is_maaser_obligated, source, import_id)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, 1, 'import', ?)
+         description, category_id, account_id, is_budgetary, is_maaser_obligated, source, import_id,
+         external_ref, settles_credit_card_id)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'import', ?, ?, ?)
     `)
 
     const importAll = db.transaction(() => {
       for (const row of toImport) {
         if (!row.accountId) continue
+        const isCardCharge = !!row.settlesCardId
         insertTx.run(
           row.rawDate, row.valueDate || row.rawDate,
-          row.amount, row.txType, row.rawBusiness,
-          row.details || null, row.categoryId, row.accountId,
-          importId
+          row.amount, isCardCharge ? 'Transfer' : row.txType, row.rawBusiness,
+          row.details || null, isCardCharge ? null : row.categoryId, row.accountId,
+          isCardCharge ? 0 : 1, isCardCharge ? 0 : 1,
+          importId, row.reference || null, row.settlesCardId || null
         )
+        if (isCardCharge) rememberCardLink(db, row.rawBusiness, row.settlesCardId)
             // שמור חוק אוטומטי
-            if (row.rawBusiness && row.categoryId) {
+            if (row.rawBusiness && row.categoryId && !isCardCharge) {
               const existing = db.prepare(
                 "SELECT id FROM Automation_Rules WHERE original_string=? AND match_type NOT IN ('mapping','setting')"
               ).get(row.rawBusiness.toLowerCase())
@@ -579,6 +587,7 @@ function Import({ onNavigate }) {
         ColSelect('בית עסק *', mapping.business_col, v => setMap('business_col', v), headers, true),
         ColSelect('תאריך ערך', mapping.value_date_col, v => setMap('value_date_col', v), headers, false),
         ColSelect('פרטים נוספים', mapping.details_col, v => setMap('details_col', v), headers, false),
+        ColSelect('אסמכתא (למניעת כפילויות)', mapping.ref_col, v => setMap('ref_col', v), headers, false),
         needsAccountCol && ColSelect('שם חשבון *', mapping.account_col, v => setMap('account_col', v), headers, true),
       ),
 
@@ -709,7 +718,23 @@ function Import({ onNavigate }) {
                   accounts.find(a => a.id == row.accountId)?.name || row.accountName || '—'
                 ),
                 React.createElement('td', { style: styles.td },
-                  React.createElement('select', {
+                  (row.cardIssuer || row.settlesCardId) && React.createElement('div', { style: { marginBottom: 4 } },
+                    React.createElement('select', {
+                      style: { border: '1px solid #C7D2FE', borderRadius: 6, padding: '3px 6px', fontSize: 12, backgroundColor: '#EEF2FF', color: '#4338CA' },
+                      value: row.settlesCardId || '',
+                      title: 'חיוב כרטיס אשראי — יירשם כהעברה (לא תקציבי, לא מעשרות)',
+                      onChange: e => {
+                        const newRows = [...reviewRows]
+                        newRows[i] = { ...newRows[i], settlesCardId: e.target.value ? Number(e.target.value) : null }
+                        setReviewRows(newRows)
+                      }
+                    },
+                      React.createElement('option', { value: '' }, '💳 לא חיוב אשראי'),
+                      accounts.filter(a => a.type === 'Credit_Card').map(a =>
+                        React.createElement('option', { key: a.id, value: a.id }, `💳 חיוב ${a.name}`))
+                    )
+                  ),
+                  !row.settlesCardId && React.createElement('select', {
                     style: {
                       border: '1px solid #E2E8F0', borderRadius: 6, padding: '3px 6px', fontSize: 12,
                       backgroundColor: row.autoDetected ? '#EFF6FF' : '#fff',
@@ -732,6 +757,8 @@ function Import({ onNavigate }) {
                 React.createElement('td', { style: styles.td },
                   row.isDuplicate
                     ? React.createElement('span', { style: { color: '#F59E0B', fontSize: 12 } }, '⚠ כפולה')
+                    : row.settlesCardId
+                      ? React.createElement('span', { style: { color: '#4338CA', fontSize: 12 }, title: row.cardRemembered ? 'קישור שנשמר מייבוא קודם' : 'הצעה לפי שם החיוב — ניתן לשנות' }, row.cardRemembered ? '💳 חיוב אשראי (נזכר)' : '💳 חיוב אשראי (הצעה)')
                     : row.ruleOutOfScope
                       ? React.createElement('span', {
                           style: { color: '#B45309', fontSize: 11, whiteSpace: 'nowrap' },
