@@ -1,6 +1,7 @@
 const React = require('react')
 const { useState, useEffect } = React
 const db = require('../db/index.js')
+const { estimateBalance } = require('../lib/balanceEstimate.js')
 
 function Accounts() {
   const [accounts, setAccounts] = useState([])
@@ -21,8 +22,9 @@ function Accounts() {
 
   function loadAccounts() {
     // היתרה מעודכנת ידנית ע"י המשתמש (ראו כפתור "עדכן יתרה") — לא נגזרת מתנועות
-    const accs = db.prepare('SELECT * FROM Accounts WHERE is_active=1').all()
-    setAccounts(accs.map(acc => ({ ...acc, balance: acc.current_balance ?? 0 })))
+    // כולל חשבונות מושבתים (מוצגים מעומעמים) כדי שאפשר יהיה להפעיל אותם מחדש
+    const accs = db.prepare('SELECT * FROM Accounts ORDER BY is_active DESC, id').all()
+    setAccounts(accs.map(acc => ({ ...acc, balance: acc.current_balance ?? 0, estimate: estimateBalance(db, acc) })))
   }
 
   useEffect(() => { loadAccounts() }, [])
@@ -59,16 +61,20 @@ function Accounts() {
         )
       : React.createElement('div', { style: styles.grid3 },
           accounts.map(acc =>
-            React.createElement('div', { key: acc.id, style: styles.card },
+            React.createElement('div', { key: acc.id, style: { ...styles.card, ...(acc.is_active ? {} : { opacity: 0.55 }) } },
               React.createElement('div', { style: styles.cardTop },
                 React.createElement('span', { style: { fontSize: 24 } }, TYPE_ICONS[acc.type] || '🏦'),
-                React.createElement('span', { style: styles.badge }, TYPE_LABELS[acc.type]),
+                React.createElement('span', { style: styles.badge }, TYPE_LABELS[acc.type] + (acc.is_active ? '' : ' · מושבת')),
               ),
               React.createElement('p', { style: styles.cardName }, acc.name),
               React.createElement('p', { style: styles.cardBalance }, fmt(acc.balance)),
               React.createElement('p', { style: styles.cardSub },
                 acc.type === 'Credit_Card' ? 'יתרת חוב נוכחית' : 'יתרה נוכחית',
                 ' · ', relativeUpdated(acc.balance_updated_at)),
+              acc.estimate && acc.estimate.count > 0 && React.createElement('p', {
+                style: { fontSize: 11, color: '#64748B', marginTop: 6 },
+                title: 'לפי התנועות שנרשמו אחרי העדכון האחרון. אם יש פער מהיתרה בבנק — כדאי לעדכן יתרה.',
+              }, `מאז העדכון: ${acc.estimate.delta >= 0 ? '+' : '−'}${fmt(Math.abs(acc.estimate.delta))} (${acc.estimate.count} תנועות) · צפוי ${fmt(acc.estimate.expected)}`),
               React.createElement('button', {
                 style: { ...styles.btnPrimary, width: '100%', marginTop: 12, fontSize: 12 },
                 onClick: () => setBalanceAccount(acc),
@@ -88,12 +94,20 @@ function Accounts() {
                 React.createElement('button', {
                   style: { ...styles.btnSecondary, flex: 1, fontSize: 12, color: '#E11D48', borderColor: '#FCA5A5' },
                   onClick: () => {
-                    const txCount = db.prepare('SELECT COUNT(*) as c FROM Transactions WHERE account_id=?').get(acc.id).c
-                    if (txCount > 0) {
-                      alert(`לא ניתן למחוק — יש ${txCount} תנועות משויכות.\n\nהשבת את החשבון במקום זאת.`)
+                    const count = (sql, twice) => (twice ? db.prepare(sql).get(acc.id, acc.id) : db.prepare(sql).get(acc.id)).c
+                    const uses = [
+                      ['תנועות', count('SELECT COUNT(*) AS c FROM Transactions WHERE account_id=? OR settles_credit_card_id=?', true)],
+                      ['הלוואות', count('SELECT COUNT(*) AS c FROM Liabilities WHERE account_id=?')],
+                      ['הוראות קבע ותשלומים', count('SELECT COUNT(*) AS c FROM Recurring_Templates WHERE account_id=?')],
+                      ['יעדי חיסכון', count('SELECT COUNT(*) AS c FROM Savings_Goals WHERE account_id=?')],
+                      ['חשבונות שמקושרים אליו לחיוב', count('SELECT COUNT(*) AS c FROM Accounts WHERE settlement_account_id=?')],
+                    ].filter(([, n]) => n > 0)
+                    if (uses.length > 0) {
+                      alert('לא ניתן למחוק — החשבון בשימוש:\n' + uses.map(([name, n]) => '• ' + name + ': ' + n).join('\n') + '\n\nהשבת את החשבון במקום זאת.')
                       return
                     }
                     if (!confirm(`למחוק את חשבון "${acc.name}"?`)) return
+                    db.prepare('DELETE FROM Card_Charge_Links WHERE card_account_id=?').run(acc.id)
                     db.prepare('DELETE FROM Accounts WHERE id=?').run(acc.id)
                     setAccounts([])
                     loadAccounts()

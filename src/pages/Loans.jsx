@@ -2,7 +2,7 @@ const React = require('react')
 const { useState, useEffect, useMemo } = React
 const db = require('../db/index.js')
 const { generateAmortization, getCurrentMonthIndex } = require('../lib/loanAmortization.js')
-const { addMonthsClamped } = require('../lib/dateUtils.js')
+const { addMonthsClamped, formatLocalDate } = require('../lib/dateUtils.js')
 const InformalDebtsPanel = require('../components/InformalDebtsPanel.jsx')
 
 function fmt(n) { return '₪' + Math.abs(n).toLocaleString('he-IL', { maximumFractionDigits: 0 }) }
@@ -111,7 +111,7 @@ function Loans() {
             transaction_type: 'Expense',
             account_id: selectedLoan.account_id,
             liability_id: selectedLoan.id,
-            transaction_date: new Date().toISOString().slice(0, 10),
+            transaction_date: formatLocalDate(new Date()),
             description: 'פירעון מוקדם',
         })
         setShowFinishModal(false)
@@ -421,7 +421,7 @@ function AmortizationPanel({ loan }) {
                     style: { color: '#10B981', fontWeight: '500', fontSize: 11 }
                     }, `✓ ₪${tx.amount.toLocaleString('he-IL', { maximumFractionDigits: 0 })}`)
                 }
-                const isPast = row.date < new Date().toISOString().slice(0, 10)
+                const isPast = row.date < formatLocalDate(new Date())
                 return React.createElement('span', {
                     style: { color: isPast ? '#E11D48' : '#94A3B8', fontSize: 11 }
                 }, isPast ? '⚠ חסר' : '—')
@@ -442,7 +442,7 @@ function LoanModal({ editLoan, onClose, onSave }) {
     name: editLoan?.name ?? '',
     account_id: editLoan?.account_id ?? accounts[0]?.id ?? '',
     total_amount: editLoan?.total_amount?.toString() ?? '',
-    first_payment_date: editLoan?.first_payment_date ?? new Date().toISOString().slice(0, 10),
+    first_payment_date: editLoan?.first_payment_date ?? formatLocalDate(new Date()),
     duration_months: editLoan?.duration_months?.toString() ?? '',
     interest_rate: editLoan?.interest_rate?.toString() ?? '0',
     grace_period_months: editLoan?.grace_period_months?.toString() ?? '0',

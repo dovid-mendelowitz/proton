@@ -26,7 +26,8 @@ async function fetchPrice(ticker) {
   // בדוק cache
   const cached = db.prepare('SELECT * FROM Price_Cache WHERE ticker=?').get(ticker)
   if (cached) {
-    const age = Date.now() - new Date(cached.fetched_at).getTime()
+    // fetched_at נשמר ב-UTC בפורמט SQLite ('YYYY-MM-DD HH:MM:SS') — בלי 'Z' הוא היה נקרא כשעון מקומי והמטמון לא היה תופס
+    const age = Date.now() - new Date(String(cached.fetched_at).replace(' ', 'T') + 'Z').getTime()
     if (age < CACHE_TTL_MS) {
       return { price: cached.price, currency: cached.currency, changePct: cached.change_pct, fromCache: true }
     }

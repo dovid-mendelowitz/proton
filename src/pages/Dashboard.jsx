@@ -3,6 +3,7 @@ const { useState, useEffect, useMemo } = React
 const db = require('../db/index.js')
 const { getDateColumn } = require('../db/index.js')
 const { computeNetWorth } = require('../lib/netWorth.js')
+const { ensureMonthlySnapshot } = require('../lib/monthlySnapshot.js')
 const { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, LineChart, Line, PieChart, Pie, Cell, Legend } = require('recharts')
 
 function Dashboard({ selectedMonth, setSelectedMonth }) {
@@ -138,7 +139,7 @@ function Dashboard({ selectedMonth, setSelectedMonth }) {
     })
   }
 
-  useEffect(() => { loadMonths() }, [])
+  useEffect(() => { ensureMonthlySnapshot(db); loadMonths() }, [])
   useEffect(() => { loadData() }, [selectedMonth])
 
   if (!data) return React.createElement('div', { style: { padding: 24 } }, 'טוען...')

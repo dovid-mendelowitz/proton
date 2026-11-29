@@ -6,6 +6,7 @@ const { autoUpdater } = require('electron-updater')
 const { initCrashLogger } = require('../crashLogger')
 const Database = require('better-sqlite3')
 const cloudSync = require('./cloudSync')
+const { runAutoBackup } = require('../src/lib/autoBackup')
 
 const DB_PATH = process.env.PROTON_DB_PATH || path.join(os.homedir(), 'AppData', 'Roaming', 'proton')
 initCrashLogger(DB_PATH)
@@ -131,6 +132,9 @@ function createWindow() {
 let startupSyncResult = null
 app.whenReady().then(async () => {
   createMenu()
+  applyPendingImport()
+  // גיבוי אוטומטי יומי (14 אחרונים) לתיקיית auto-backups שליד מסד הנתונים
+  await runAutoBackup(Database, path.join(DB_PATH, 'proton.db'), path.join(DB_PATH, 'auto-backups'))
   startupSyncResult = await cloudSync.syncAtStartup()
   createWindow()
   if (startupSyncResult && startupSyncResult.success === false) {
@@ -223,18 +227,66 @@ ipcMain.handle('export-db', async (event, srcPath) => {
 })
 
 // ──── ייבוא גיבוי ────
-ipcMain.handle('import-db', async (event, destPath) => {
+// לא כותבים מעל מסד פתוח. הקובץ נבדק (חייב להיות SQLite תקין), נשמר בצד,
+// ומוחל בהפעלה הבאה — לפני שהמסד נפתח — כשהמסד הנוכחי נשמר קודם לגיבוי.
+const PENDING_IMPORT = () => path.join(DB_PATH, 'proton.db.import-pending')
+
+function isValidSqliteFile(file) {
+  try {
+    const fd = fs.openSync(file, 'r')
+    const header = Buffer.alloc(16)
+    fs.readSync(fd, header, 0, 16, 0)
+    fs.closeSync(fd)
+    if (header.toString('latin1', 0, 15) !== 'SQLite format 3') return false
+    const probe = new Database(file, { readonly: true, fileMustExist: true })
+    try {
+      return probe.prepare("SELECT COUNT(*) AS c FROM sqlite_master WHERE name IN ('Accounts','Transactions')").get().c >= 2
+    } finally { probe.close() }
+  } catch { return false }
+}
+
+function applyPendingImport() {
+  const pending = PENDING_IMPORT()
+  if (!fs.existsSync(pending)) return
+  try {
+    if (!isValidSqliteFile(pending)) throw new Error('קובץ הגיבוי שנשמר אינו תקין')
+    const live = path.join(DB_PATH, 'proton.db')
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-')
+    const backupDir = path.join(DB_PATH, 'backups-before-import', stamp)
+    fs.mkdirSync(backupDir, { recursive: true })
+    for (const suffix of ['', '-wal', '-shm']) {
+      if (fs.existsSync(live + suffix)) fs.copyFileSync(live + suffix, path.join(backupDir, 'proton.db' + suffix))
+    }
+    for (const suffix of ['', '-wal', '-shm']) fs.rmSync(live + suffix, { force: true })
+    fs.renameSync(pending, live)
+  } catch (e) {
+    console.error('החלת ייבוא גיבוי נכשלה:', e)
+    try { fs.rmSync(pending, { force: true }) } catch {}
+  }
+}
+
+ipcMain.handle('import-db', async () => {
   try {
     const { filePaths } = await dialog.showOpenDialog({
       filters: [{ name: 'Database', extensions: ['db'] }],
       properties: ['openFile']
     })
     if (!filePaths || filePaths.length === 0) return { success: false, cancelled: true }
-    fs.copyFileSync(filePaths[0], destPath)
-    return { success: true }
+    if (!isValidSqliteFile(filePaths[0])) {
+      return { success: false, error: 'הקובץ שנבחר אינו גיבוי תקין של פרוטון (לא מסד SQLite עם חשבונות ותנועות). שום דבר לא שונה.' }
+    }
+    fs.mkdirSync(DB_PATH, { recursive: true })
+    fs.copyFileSync(filePaths[0], PENDING_IMPORT())
+    return { success: true, pending: true }
   } catch(e) {
     return { success: false, error: e.message }
   }
+})
+
+ipcMain.on('relaunch-app', () => {
+  allowQuitAfterSync = true
+  app.relaunch()
+  app.exit(0)
 })
 
 // ──── מחיקת בטוחה של נתונים + סגירה (ללא הסרה אוטומטית) ────

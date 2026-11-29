@@ -17,7 +17,7 @@ node scripts/seed-demo.js            # seed 3 months of demo data into the live 
 node scripts/seed-demo.js --clean    # remove demo data only
 ```
 
-There is no test suite, linter, or type checker configured in this repo — do not assume `npm test` or `npm run lint` exist.
+`npm test` runs the unit tests in `tests/` through Electron-as-Node (`scripts/run-tests.js`). There is no linter or type checker — do not assume `npm run lint` exists.
 
 `better-sqlite3` is a native module; after `npm install` on a fresh checkout it may need `npx electron-rebuild -f -w better-sqlite3` before Electron can load it (see README).
 

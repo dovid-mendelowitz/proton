@@ -1,6 +1,7 @@
 const React = require('react')
 const { useState, useEffect, useMemo } = React
 const db = require('../db/index.js')
+const { formatLocalDate } = require('../lib/dateUtils.js')
 
 function Insurance() {
   const [policies, setPolicies] = useState([])
@@ -238,7 +239,7 @@ function PolicyModal({ editPolicy, renewPolicy, onClose, onSave }) {
 
   const nextYear = new Date()
   nextYear.setFullYear(nextYear.getFullYear() + 1)
-  const nextYearStr = nextYear.toISOString().slice(0, 10)
+  const nextYearStr = formatLocalDate(nextYear)
 
   const [form, setForm] = useState({
     name: source?.name ?? '',

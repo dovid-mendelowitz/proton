@@ -3,7 +3,7 @@ const { useState, useEffect, useMemo } = React
 const db = require('../db/index.js')
 const { detectRecurringPatterns } = require('../lib/recurringDetection.js')
 const { normalizeMerchantName } = require('../lib/transactionRules.js')
-const { addMonthsClamped } = require('../lib/dateUtils.js')
+const { addMonthsClamped, formatLocalDate } = require('../lib/dateUtils.js')
 
 function Recurring() {
   const [tab, setTab] = useState('recurring')
@@ -510,7 +510,7 @@ function FinishModal({ template, fmt, onClose, onSave }) {
   const [createTx, setCreateTx] = useState(null)
   const [selected, setSelected] = useState(null)
   const [txForm, setTxForm] = useState({
-    date: new Date().toISOString().slice(0, 10),
+    date: formatLocalDate(new Date()),
     amount: (template.amount * ((template.num_installments || 1) - (template.installments_paid || 0))).toString(),
     account_id: template.account_id?.toString() ?? '',
     description: `פירעון מוקדם — ${template.name}`,
@@ -652,7 +652,7 @@ function TemplateModal({ type, editTemplate, onClose, onSave }) {
     frequency: editTemplate?.frequency ?? 'monthly',
     season_months: editTemplate?.season_months ?? '3,6,9,12',
     charge_day: editTemplate?.charge_day?.toString() ?? '1',
-    first_charge_date: editTemplate?.first_charge_date ?? new Date().toISOString().slice(0, 10),
+    first_charge_date: editTemplate?.first_charge_date ?? formatLocalDate(new Date()),
     account_id: editTemplate?.account_id?.toString() ?? accounts[0]?.id?.toString() ?? '',
     category_id: editTemplate?.category_id?.toString() ?? '',
     is_estimated: editTemplate?.is_estimated ?? 0,

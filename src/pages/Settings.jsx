@@ -133,7 +133,11 @@ function Settings() {
       const result = await ipcRenderer.invoke('import-db', dbPath)
       if (result.cancelled) return
       if (result.success) {
-        alert('✓ הנתונים יובאו בהצלחה. אנא הפעל מחדש את האפליקציה.')
+        if (confirm('✓ קובץ הגיבוי נבדק ונשמר.\nהנתונים הנוכחיים יישמרו אוטומטית בתיקיית גיבוי לפני ההחלפה.\n\nלהפעיל מחדש עכשיו כדי להחיל את הגיבוי?')) {
+          ipcRenderer.send('relaunch-app')
+        } else {
+          alert('הגיבוי יוחל בהפעלה הבאה של התוכנה.')
+        }
       } else {
         alert(`שגיאה: ${result.error}`)
       }
@@ -155,7 +159,12 @@ function Settings() {
       db.prepare('DELETE FROM Savings_Goals').run()
       db.prepare('DELETE FROM Recurring_Templates').run()
       db.prepare('DELETE FROM Assets').run()
+      db.prepare('DELETE FROM Informal_Debt_Payments').run()
       db.prepare('DELETE FROM Informal_Debts').run()
+      db.prepare('DELETE FROM Indirect_Savings').run()
+      db.prepare('DELETE FROM Net_Worth_Snapshots').run()
+      db.prepare('DELETE FROM Price_Cache').run()
+      db.prepare('DELETE FROM Card_Charge_Links').run()
       db.prepare('DELETE FROM Accounts').run()
       db.prepare("DELETE FROM Automation_Rules WHERE match_type NOT IN ('setting','mapping')").run()
     })
@@ -472,7 +481,7 @@ function Settings() {
         !showResetConfirm
           ? React.createElement('button', {
               style: { ...styles.btnPrimary, backgroundColor: '#E11D48', width: '100%' },
-              onClick: () => setShowResetConfirm(true),
+              onClick: () => { setShowResetConfirm(true); setResetStep(1) },
             }, 'נקה פעילות פיננסית')
           : React.createElement('div', { style: { backgroundColor: '#FEF2F2', borderRadius: 10, padding: 12 } },
               React.createElement('p', { style: { fontSize: 13, fontWeight: '600', color: '#E11D48', marginBottom: 10 } },
