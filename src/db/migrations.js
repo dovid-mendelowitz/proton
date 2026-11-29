@@ -136,6 +136,33 @@ function runMigrations(db) {
       )
     `)
 
+    // value_date לעולם לא ריק: אחרת תנועות בלי תאריך ערך נעלמות מהסכומים כשבסיס החישוב הוא "תאריך ערך".
+    // וכשמשנים את תאריך העסקה והתאריכים היו זהים — הם נשארים זהים.
+    db.exec(`
+      UPDATE Transactions SET value_date = transaction_date WHERE value_date IS NULL OR value_date = '';
+      DROP TRIGGER IF EXISTS trg_tx_value_date_ins;
+      CREATE TRIGGER trg_tx_value_date_ins AFTER INSERT ON Transactions
+      WHEN NEW.value_date IS NULL OR NEW.value_date = ''
+      BEGIN UPDATE Transactions SET value_date = NEW.transaction_date WHERE id = NEW.id; END;
+      DROP TRIGGER IF EXISTS trg_tx_value_date_upd;
+      CREATE TRIGGER trg_tx_value_date_upd AFTER UPDATE OF value_date ON Transactions
+      WHEN NEW.value_date IS NULL OR NEW.value_date = ''
+      BEGIN UPDATE Transactions SET value_date = NEW.transaction_date WHERE id = NEW.id; END;
+      DROP TRIGGER IF EXISTS trg_tx_value_date_follow;
+      CREATE TRIGGER trg_tx_value_date_follow AFTER UPDATE OF transaction_date ON Transactions
+      WHEN NEW.transaction_date IS NOT OLD.transaction_date AND OLD.value_date IS OLD.transaction_date
+        AND NEW.value_date IS OLD.value_date
+      BEGIN UPDATE Transactions SET value_date = NEW.transaction_date WHERE id = NEW.id; END;
+    `)
+
+    // צילום שווי נקי: שורה אחת ליום (כדי ש-ON CONFLICT יעבוד ולא יצטברו כפילויות)
+    if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='Net_Worth_Snapshots'").get()) {
+      db.exec(`
+        DELETE FROM Net_Worth_Snapshots WHERE id NOT IN (SELECT MAX(id) FROM Net_Worth_Snapshots GROUP BY snapshot_date);
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_net_worth_snapshot_date ON Net_Worth_Snapshots(snapshot_date);
+      `)
+    }
+
     // תנועה ששויכה לקטגוריה מסומנת (או שהאב שלה מסומן) מקבלת את הסימון אוטומטית.
     // בעדכון — רק כשהקטגוריה השתנתה בפועל, כדי לא לדרוס בחירה ידנית של המשתמש.
     const flagExpr = col => `(SELECT MAX(COALESCE(c.${col},0), COALESCE(p.${col},0))

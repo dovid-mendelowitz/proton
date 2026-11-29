@@ -98,3 +98,38 @@ test('category flags are applied to new and re-categorized transactions, includi
     db.close()
   }
 })
+
+test('value_date is never empty and follows transaction_date while they were equal', () => {
+  const db = makeDatabase()
+  try {
+    db.exec("INSERT INTO Transactions (id, transaction_date, value_date) VALUES (1, '2026-01-05', NULL), (2, '2026-01-06', '2026-01-09')")
+    runMigrations(db)
+    const get = id => db.prepare('SELECT value_date v FROM Transactions WHERE id=?').get(id).v
+    assert.equal(get(1), '2026-01-05') // backfilled
+    db.exec("INSERT INTO Transactions (id, transaction_date) VALUES (3, '2026-02-01')")
+    assert.equal(get(3), '2026-02-01') // filled on insert
+    db.prepare("UPDATE Transactions SET transaction_date='2026-01-07' WHERE id=1").run()
+    assert.equal(get(1), '2026-01-07') // followed
+    db.prepare("UPDATE Transactions SET transaction_date='2026-01-08' WHERE id=2").run()
+    assert.equal(get(2), '2026-01-09') // independent value date untouched
+    db.prepare('UPDATE Transactions SET value_date=NULL WHERE id=2').run()
+    assert.equal(get(2), '2026-01-08') // cleared -> falls back
+  } finally {
+    db.close()
+  }
+})
+
+test('net worth snapshots are deduplicated to one per day', () => {
+  const db = makeDatabase()
+  try {
+    db.exec(`CREATE TABLE Net_Worth_Snapshots (id INTEGER PRIMARY KEY AUTOINCREMENT, snapshot_date TEXT NOT NULL, total_assets REAL, total_liabilities REAL, net_worth REAL);
+      INSERT INTO Net_Worth_Snapshots (snapshot_date, net_worth) VALUES ('2026-01-01', 1), ('2026-01-01', 2), ('2026-01-02', 3);`)
+    runMigrations(db)
+    assert.equal(db.prepare('SELECT COUNT(*) c FROM Net_Worth_Snapshots').get().c, 2)
+    assert.equal(db.prepare("SELECT net_worth n FROM Net_Worth_Snapshots WHERE snapshot_date='2026-01-01'").get().n, 2)
+    db.prepare("INSERT INTO Net_Worth_Snapshots (snapshot_date, net_worth) VALUES ('2026-01-02', 9) ON CONFLICT DO UPDATE SET net_worth=excluded.net_worth").run()
+    assert.equal(db.prepare('SELECT COUNT(*) c FROM Net_Worth_Snapshots').get().c, 2)
+  } finally {
+    db.close()
+  }
+})

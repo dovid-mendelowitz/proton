@@ -7,6 +7,7 @@ const { addMonthsClamped, parseLocalDate } = require('../lib/dateUtils.js')
 const { generateAmortization } = require('../lib/loanAmortization.js')
 const { generateRecurringDates } = require('../lib/recurringSchedule.js')
 const { filterEligibleRules, findBestMerchantRule } = require('../lib/transactionRules.js')
+const { deleteTransactions } = require('../lib/transactionOps.js')
 
 function generateVirtualTransactions() {
   const virtual = []
@@ -56,6 +57,7 @@ function generateVirtualTransactions() {
           amount: template.amount, transaction_type: 'Expense', business_entity: template.name,
           category_id: template.category_id, category_name: null, account_id: template.account_id,
           recurring_id: template.id, is_virtual: true, is_budgetary: template.is_budgetary,
+          is_maaser_obligated: template.is_maaser_obligated ?? 1, insurance_id: template.insurance_id || null,
           description: template.notes || null, virtual_source: 'recurring',
         })
       }
@@ -76,6 +78,7 @@ function generateVirtualTransactions() {
           amount: template.amount, transaction_type: 'Expense', business_entity: template.name,
           category_id: template.category_id, category_name: null, account_id: template.account_id,
           recurring_id: template.id, is_virtual: true, is_budgetary: template.is_budgetary,
+          is_maaser_obligated: template.is_maaser_obligated ?? 1, insurance_id: template.insurance_id || null,
           description: `תשלום ${paid + i + 1} מתוך ${template.num_installments}`,
           virtual_source: 'installment',
         })
@@ -173,7 +176,7 @@ function Transactions({ viewScope, setViewScope }) {
         transaction_date=?, value_date=?, transaction_type=?, amount=?, business_entity=?,
         category_id=?, account_id=?, description=?, tags=?,
         is_budgetary=?, is_maaser_obligated=?,
-        liability_id=?, recurring_id=?, insurance_id=?, settles_credit_card_id=?
+        liability_id=?, recurring_id=?, insurance_id=?, settles_credit_card_id=?, savings_goal_id=?
       WHERE id=?
     `).run(
       editForm.transaction_date, editForm.value_date || null,
@@ -185,6 +188,7 @@ function Transactions({ viewScope, setViewScope }) {
       editForm.settles_credit_card_id ? 0 : (editForm.is_maaser_obligated ? 1 : 0),
       editForm.liability_id || null, editForm.recurring_id || null,
       editForm.insurance_id || null, editForm.settles_credit_card_id || null,
+      editForm.savings_goal_id || null,
       txId
     )
     setEditingFull(null)
@@ -273,15 +277,17 @@ function Transactions({ viewScope, setViewScope }) {
     db.prepare(`
       INSERT INTO Transactions
         (transaction_date, value_date, amount, transaction_type, business_entity,
-        description, category_id, account_id, liability_id, recurring_id,
+        description, category_id, account_id, liability_id, recurring_id, insurance_id,
         is_budgetary, is_maaser_obligated, source)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'manual')
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'manual')
     `).run(
       tx.transaction_date, tx.transaction_date,
       tx.amount, tx.transaction_type, tx.business_entity,
       tx.description, tx.category_id, tx.account_id,
-      tx.liability_id || null, tx.recurring_id || null,
-      tx.is_budgetary ? 1 : 0
+      tx.liability_id || null, tx.recurring_id || null, tx.insurance_id || null,
+      tx.is_budgetary ? 1 : 0,
+      // מעשרות: ברירת מחדל "חייב" (כמו בהוספה ידנית), אלא אם התבנית הוגדרה אחרת
+      tx.is_maaser_obligated === 0 ? 0 : 1
     )
 
     // אם זה תשלום — עדכן מונה
@@ -295,20 +301,11 @@ function Transactions({ viewScope, setViewScope }) {
 
   function handleDelete(id) {
     if (!confirm('למחוק תנועה זו?')) return
-    db.prepare('DELETE FROM Transactions WHERE id=?').run(id)
+    try { deleteTransactions(db, [id]) } catch (e) { alert('לא ניתן למחוק את התנועה: ' + e.message) }
     loadData()
   }
 
   const fmt = n => '₪' + n.toLocaleString('he-IL')
-  const income = React.useMemo(
-    () => transactions.reduce((sum, tx) => sum + (tx.transaction_type === 'Income' ? tx.amount : 0), 0),
-    [transactions]
-  )
-  const expense = React.useMemo(
-    () => transactions.reduce((sum, tx) => sum + (tx.transaction_type === 'Expense' ? tx.amount : 0), 0),
-    [transactions]
-  )
-
   const months = React.useMemo(() => {
     const dateCol = getDateColumn()
     const rows = db.prepare(`
@@ -333,7 +330,7 @@ function Transactions({ viewScope, setViewScope }) {
         if (!inDesc && !inEntity) return false
       }
       if (filters.type && tx.transaction_type !== filters.type) return false
-      if (filters.categoryId && String(tx.category_id) !== filters.categoryId) return false
+      if (filters.categoryId && String(tx.category_id) !== filters.categoryId && String(tx.category_parent_id) !== filters.categoryId) return false
       if (filters.accountId && String(tx.account_id) !== filters.accountId) return false
       if (filters.amountMin && tx.amount < parseFloat(filters.amountMin)) return false
       if (filters.amountMax && tx.amount > parseFloat(filters.amountMax)) return false
@@ -362,6 +359,10 @@ function Transactions({ viewScope, setViewScope }) {
     }, [visibleTransactions, sortConfig])
 
     const displayedTransactions = sortedTransactions.slice(0, visibleLimit)
+
+    // סיכום לפי התוצאות המסוננות, בלי שורות תחזית (וירטואליות)
+    const income = visibleTransactions.reduce((sum, tx) => sum + (!tx.is_virtual && tx.transaction_type === 'Income' ? tx.amount : 0), 0)
+    const expense = visibleTransactions.reduce((sum, tx) => sum + (!tx.is_virtual && tx.transaction_type === 'Expense' ? tx.amount : 0), 0)
 
   return React.createElement('div', { style: { ...styles.page, position: 'relative', display: 'flex', gap: 0 } },
 
@@ -1064,8 +1065,7 @@ function Transactions({ viewScope, setViewScope }) {
         style: { backgroundColor: '#E11D48', color: '#fff', border: 'none', borderRadius: 8, padding: '5px 14px', fontSize: 12, cursor: 'pointer', fontWeight: '500' },
         onClick: () => {
           if (!confirm(`למחוק ${selectedIds.size} תנועות לצמיתות?`)) return
-          const stmt = db.prepare('DELETE FROM Transactions WHERE id=?')
-          db.transaction(() => selectedIds.forEach(id => stmt.run(id)))()
+          try { deleteTransactions(db, [...selectedIds]) } catch (e) { alert('המחיקה נכשלה, לא נמחק דבר: ' + e.message) }
           setSelectedIds(new Set())
           loadData()
         }
@@ -1520,28 +1520,28 @@ function SplitModal({ tx, categories, onClose, onSave }) {
     `)
 
     const ids = []
+    const originalDescription = (tx.description || '').trim()
     const insertAll = db.transaction(() => {
       for (const row of finalRows.slice(0, -1).concat([{ ...rows[rows.length-1], amount: remainder.toFixed(2) }])) {
         const result = insertStmt.run(
           tx.transaction_date, tx.value_date || tx.transaction_date,
           parseFloat(row.amount), tx.transaction_type, tx.business_entity,
-          row.category_id || null, tx.account_id, tx.id, 1,
+          row.category_id || null, tx.account_id, tx.id, tx.is_maaser_obligated ? 1 : 0,
           row.description || `פוצל מתנועה #${tx.id}`,
           tx.tags || null
         )
         ids.push(result.lastInsertRowid)
       }
+      // עדכן תנועת אב (באותה טרנזקציה — הכול או כלום), ושמור את התיאור המקורי
+      db.prepare(`
+        UPDATE Transactions SET
+          is_budgetary=0,
+          is_maaser_obligated=0,
+          description=?
+        WHERE id=?
+      `).run(`${originalDescription ? originalDescription + ' · ' : ''}פוצל לתנועות: ${ids.map(id => '#' + id).join(', ')}`, tx.id)
     })
-    insertAll()
-
-    // עדכן תנועת אב
-    db.prepare(`
-      UPDATE Transactions SET
-        is_budgetary=0,
-        is_maaser_obligated=0,
-        description=?
-      WHERE id=?
-    `).run(`פוצל לתנועות: ${ids.map(id => '#' + id).join(', ')}`, tx.id)
+    try { insertAll() } catch (e) { alert('הפיצול נכשל ולא בוצע שום שינוי: ' + e.message); return }
 
     onSave()
   }
@@ -1666,8 +1666,10 @@ function OffsetModal({ tx, categories, onClose, onSave }) {
 
   function handleSave() {
     const groupId = Date.now()
-
-    // עדכן תנועת עוגן
+    const withNote = (original, note) => `${(original || '').trim() ? original.trim() + ' · ' : ''}${note}`
+    db.exec('BEGIN')
+    try {
+    // עדכן תנועת עוגן (התיאור המקורי נשמר)
     db.prepare(`
       UPDATE Transactions SET
         offset_group_id=?,
@@ -1675,7 +1677,7 @@ function OffsetModal({ tx, categories, onClose, onSave }) {
         is_maaser_obligated=0,
         description=?
       WHERE id=?
-    `).run(groupId, `קוזז עם: ${basket.map(t => '#' + t.id).join(', ')}`, tx.id)
+    `).run(groupId, withNote(tx.description, `קוזז עם: ${basket.map(t => '#' + t.id).join(', ')}`), tx.id)
 
     // עדכן תנועות העגלה
     const updateStmt = db.prepare(`
@@ -1686,12 +1688,9 @@ function OffsetModal({ tx, categories, onClose, onSave }) {
         description=?
       WHERE id=?
     `)
-    const updateAll = db.transaction(() => {
-      for (const t of basket) {
-        updateStmt.run(groupId, `קוזז עם: #${tx.id}`, t.id)
-      }
-    })
-    updateAll()
+    for (const t of basket) {
+      updateStmt.run(groupId, withNote(t.description, `קוזז עם: #${tx.id}`), t.id)
+    }
 
     // צור תנועת שארית אם קיימת
     if (hasRemainder && remainderCategoryId) {
@@ -1719,6 +1718,12 @@ function OffsetModal({ tx, categories, onClose, onSave }) {
         `שארית מקיזוז תנועה #${tx.id}`,
         sourceTx?.tags || tx.tags || null
       )
+    }
+    db.exec('COMMIT')
+    } catch (e) {
+      try { db.exec('ROLLBACK') } catch {}
+      alert('הקיזוז נכשל ולא בוצע שום שינוי: ' + e.message)
+      return
     }
 
     onSave()
