@@ -38,10 +38,14 @@ function runMigrations(db) {
     ['Assets', 'price_updated_at', 'TEXT'],
     ['Assets', 'purchase_price', 'REAL'],
     ['Assets', 'purchase_date', 'TEXT'],
+    ['Categories', 'exclude_budget', 'INTEGER NOT NULL DEFAULT 0'],
+    ['Categories', 'exclude_maaser', 'INTEGER NOT NULL DEFAULT 0'],
   ]
 
   const apply = db.transaction(() => {
+    const hasCategories = !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='Categories'").get()
     for (const [table, column, definition] of migrations) {
+      if (table === 'Categories' && !hasCategories) continue
       ensureColumn(db, table, column, definition)
     }
 
@@ -123,6 +127,34 @@ function runMigrations(db) {
     db.prepare(`
       INSERT OR IGNORE INTO Schema_Migrations (name) VALUES (?)
     `).run('merchant_registry_v1')
+
+    // זיכרון קישור בין שם חיוב אשראי בעו"ש לכרטיס האשראי
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS Card_Charge_Links (
+        charge_key      TEXT PRIMARY KEY,
+        card_account_id INTEGER NOT NULL
+      )
+    `)
+
+    // תנועה ששויכה לקטגוריה מסומנת (או שהאב שלה מסומן) מקבלת את הסימון אוטומטית.
+    // בעדכון — רק כשהקטגוריה השתנתה בפועל, כדי לא לדרוס בחירה ידנית של המשתמש.
+    const flagExpr = col => `(SELECT MAX(COALESCE(c.${col},0), COALESCE(p.${col},0))
+      FROM Categories c LEFT JOIN Categories p ON c.parent_id = p.id WHERE c.id = NEW.category_id)`
+    const body = `
+      UPDATE Transactions SET
+        is_budgetary = CASE WHEN ${flagExpr('exclude_budget')} = 1 THEN 0 ELSE is_budgetary END,
+        is_maaser_obligated = CASE WHEN ${flagExpr('exclude_maaser')} = 1 THEN 0 ELSE is_maaser_obligated END
+      WHERE id = NEW.id;`
+    if (hasCategories) db.exec(`
+      DROP TRIGGER IF EXISTS trg_tx_category_flags_ins;
+      CREATE TRIGGER trg_tx_category_flags_ins AFTER INSERT ON Transactions
+      WHEN NEW.category_id IS NOT NULL
+      BEGIN ${body} END;
+      DROP TRIGGER IF EXISTS trg_tx_category_flags_upd;
+      CREATE TRIGGER trg_tx_category_flags_upd AFTER UPDATE OF category_id ON Transactions
+      WHEN NEW.category_id IS NOT NULL AND NEW.category_id IS NOT OLD.category_id
+      BEGIN ${body} END;
+    `)
   })
 
   apply()
