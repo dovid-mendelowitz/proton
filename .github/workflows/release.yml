@@ -1,0 +1,32 @@
+name: פרסום גרסה
+
+# רץ רק על תגית גרסה (v1.2.3 או v1.2.3-beta.1), לא על ענף ולא על שמירה ריקה.
+# הגרסה נוצרת כטיוטה, כדי שאף מחשב לא יקבל עדכון עד שמאשרים אותה ידנית ב-GitHub.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - name: התאמה בין התגית ל-package.json
+        shell: bash
+        run: |
+          v=$(node -p "require('./package.json').version")
+          [ "v$v" = "$GITHUB_REF_NAME" ] || { echo "תגית $GITHUB_REF_NAME לא תואמת לגרסה $v"; exit 1; }
+      - run: npm ci --ignore-scripts
+      - run: npm run setup
+      - run: npm test
+      - run: npm run webpack:build
+      - run: npx electron-builder --win --publish always -c.publish.releaseType=draft
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
