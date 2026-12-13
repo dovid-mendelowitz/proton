@@ -75,6 +75,19 @@ function Settings() {
 
   const { ipcRenderer } = require('electron')
 
+  async function handleLoadSeed() {
+    try {
+      const file = await ipcRenderer.invoke('pick-seed-file')
+      if (!file) return
+      const seed = JSON.parse(require('fs').readFileSync(file, 'utf8'))
+      const { applySeed } = require('../services/personalSeedService.js')
+      const r = applySeed(db, seed)
+      alert(`✓ התבנית האישית נטענה\n\nקטגוריות חדשות: ${r.categoriesAdded}\nקטגוריות שעודכנו: ${r.categoriesUpdated}\nכללי סיווג חדשים: ${r.rulesAdded}\nדפוסי סוג תנועה: ${r.patternsAdded}\n\nשום דבר קיים לא נמחק.`)
+    } catch (e) {
+      alert(`שגיאה בטעינת התבנית:\n${e.message}`)
+    }
+  }
+
   async function handleExport() {
     try {
       const dbPath = getDbPath()
@@ -371,6 +384,13 @@ function Settings() {
         ),
         React.createElement('p', { style: { fontSize: 11, color: '#94A3B8', marginTop: 8 } },
           'הגיבוי נשמר כקובץ .db'
+        ),
+        React.createElement('button', {
+          style: { ...styles.btnSecondary, width: '100%', marginTop: 12 },
+          onClick: handleLoadSeed,
+        }, '🗂️ טען תבנית אישית'),
+        React.createElement('p', { style: { fontSize: 11, color: '#94A3B8', marginTop: 8 } },
+          'קובץ personal-seed.json: עץ קטגוריות וכללי סיווג. מוסיף בלבד, לא מוחק.'
         ),
       ),
 

@@ -310,6 +310,10 @@ function getLastBillingDate(billingDay) {
   return formatLocalDate(last)
 }
 
+// ── מיגרציות ממוספרות: רצות פעם אחת, עם גיבוי מקדים לתיקייה backups ──
+const { runMigrations } = require('./migrations/index.js')
+runMigrations(db, { backupDir: path.join(DB_DIR, 'backups') })
+
 module.exports = db
 module.exports.getDateColumn = getDateColumn
 module.exports.getLastBillingDate = getLastBillingDate

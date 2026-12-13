@@ -2,6 +2,7 @@ const React = require('react')
 const { useState, useEffect } = React
 const db = require('../db/index.js')
 const XLSX = require('xlsx')
+const { classifyImportedTransaction, loadPatterns } = require('../services/economicService.js')
 
 const HEADER_KEYWORDS = [
   'תאריך', 'סכום', 'תיאור', 'זכות', 'חובה', 'פעולה',
@@ -91,6 +92,12 @@ function findBestRule(businessEntity) {
     AND r.category_id IS NOT NULL
   `).all()
   if (rules.length === 0) return null
+
+  // שלב 0 — כללי "מכיל" מהתבנית האישית: מילת המפתח מופיעה בשם. הארוכה ביותר מנצחת.
+  const containsMatches = rules
+    .filter(r => r.match_type === 'contains' && r.original_string && name.includes(r.original_string.toLowerCase().trim()))
+    .sort((a, b) => b.original_string.length - a.original_string.length)
+  if (containsMatches.length > 0) return containsMatches[0]
 
   // שלב 1 — התאמה מדויקת
   const exactMatches = rules.filter(r => r.original_string.toLowerCase() === name)
@@ -351,15 +358,18 @@ function Import({ onNavigate }) {
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, 1, 'import', ?)
     `)
 
+    const economicPatterns = loadPatterns(db)
     const importAll = db.transaction(() => {
       for (const row of toImport) {
         if (!row.accountId) continue
-        insertTx.run(
+        const inserted = insertTx.run(
           row.rawDate, row.valueDate || row.rawDate,
           row.amount, row.txType, row.rawBusiness,
           row.details || null, row.categoryId, row.accountId,
           importId
         )
+        // סוג כלכלי: חיוב כרטיס, טעינת MYMAX, משיכת מזומן, הלוואה וכו' לא נספרים כהוצאה
+        classifyImportedTransaction(db, inserted.lastInsertRowid, economicPatterns)
             // שמור חוק אוטומטי
             if (row.rawBusiness && row.categoryId) {
               const existing = db.prepare(

@@ -177,6 +177,16 @@ ipcMain.on('restart-app', () => {
 })
 
 // ──── ייצוא גיבוי ────
+// ──── בחירת קובץ תבנית אישית ────
+ipcMain.handle('pick-seed-file', async () => {
+  const result = await dialog.showOpenDialog(mainWindow, {
+    title: 'בחר תבנית אישית',
+    filters: [{ name: 'תבנית פרוטון', extensions: ['json'] }],
+    properties: ['openFile'],
+  })
+  return result.canceled ? null : result.filePaths[0]
+})
+
 ipcMain.handle('export-db', async (event, srcPath) => {
   try {
     const { filePath } = await dialog.showSaveDialog({
