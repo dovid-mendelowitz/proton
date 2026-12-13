@@ -5,10 +5,28 @@ const fs = require('fs')
 const { autoUpdater } = require('electron-updater')
 const { initCrashLogger } = require('../crashLogger')
 const Database = require('better-sqlite3')
-initCrashLogger(path.join(os.homedir(), 'AppData', 'Roaming', 'proton'))
+const { getDataDir, getDbPath, getLegacyDbPath } = require('../src/appPaths.js')
 
-const DB_PATH = path.join(os.homedir(), 'AppData', 'Roaming', 'proton')
+const DB_PATH = getDataDir()
 process.env.PROTON_DB_PATH = DB_PATH
+initCrashLogger(DB_PATH)
+
+// הפעלה ראשונה של פרוטון אישי: אם אין עדיין מסד בתיקייה החדשה ויש מסד בתיקייה של פרוטון הקודם,
+// מעתיקים אותו (לא מעבירים). המקור לא משתנה. ההעתקה נעשית דרך מנגנון הגיבוי של SQLite,
+// כך שהעותק עקבי גם אם קיימים קובצי WAL פתוחים.
+async function copyLegacyDataIfNeeded() {
+  const target = getDbPath()
+  const legacy = getLegacyDbPath()
+  if (fs.existsSync(target) || !fs.existsSync(legacy) || path.resolve(target) === path.resolve(legacy)) return null
+  fs.mkdirSync(path.dirname(target), { recursive: true })
+  const source = new Database(legacy, { readonly: true, fileMustExist: true })
+  try {
+    await source.backup(target)
+  } finally {
+    source.close()
+  }
+  return legacy
+}
 
 let mainWindow
 let updateAvailable = false
@@ -113,9 +131,32 @@ function createWindow() {
   })
 }
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
+  let copiedFrom = null
+  let copyError = null
+  try {
+    copiedFrom = await copyLegacyDataIfNeeded()
+  } catch (e) {
+    copyError = e
+    try { fs.rmSync(getDbPath(), { force: true }) } catch {}
+  }
   createMenu()
   createWindow()
+  if (copiedFrom) {
+    dialog.showMessageBox(mainWindow, {
+      type: 'info',
+      title: 'פרוטון אישי',
+      message: 'הנתונים הועתקו מפרוטון הקודם',
+      detail: `עותק של הנתונים נוצר מתוך:\n${copiedFrom}\n\nהקובץ המקורי לא שונה. מעכשיו פרוטון אישי עובד על העותק בתיקייה:\n${DB_PATH}`,
+    })
+  } else if (copyError) {
+    dialog.showMessageBox(mainWindow, {
+      type: 'warning',
+      title: 'פרוטון אישי',
+      message: 'לא הצלחתי להעתיק את הנתונים מפרוטון הקודם',
+      detail: `${copyError.message}\n\nהתוכנה נפתחה עם מסד ריק. הקובץ המקורי לא שונה.`,
+    })
+  }
 })
 
 app.on('window-all-closed', () => {

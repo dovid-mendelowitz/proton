@@ -3,6 +3,8 @@ const { useState, useEffect } = require('react')
 const db = require('../db/index.js')
 const os = require('os')
 const path = require('path')
+const { getDbPath } = require('../appPaths.js')
+const APP_VERSION = require('../../package.json').version
 
 const SETTINGS_KEYS = {
   DEFAULT_DAY: 'default_transaction_day',
@@ -75,7 +77,7 @@ function Settings() {
 
   async function handleExport() {
     try {
-      const dbPath = path.join(os.homedir(), 'AppData', 'Roaming', 'proton', 'proton.db')
+      const dbPath = getDbPath()
       const result = await ipcRenderer.invoke('export-db', dbPath)
       if (result.cancelled) return
       if (result.success) {
@@ -91,7 +93,7 @@ function Settings() {
   async function handleImport() {
     if (!confirm('ייבוא יחליף את כל הנתונים הנוכחיים! האם להמשיך?')) return
     try {
-      const dbPath = path.join(os.homedir(), 'AppData', 'Roaming', 'proton', 'proton.db')
+      const dbPath = getDbPath()
       const result = await ipcRenderer.invoke('import-db', dbPath)
       if (result.cancelled) return
       if (result.success) {
@@ -148,7 +150,7 @@ function Settings() {
       if (shouldBackup) {
         // גבה את הנתונים
         try {
-          const dbPath = path.join(os.homedir(), 'AppData', 'Roaming', 'proton', 'proton.db')
+          const dbPath = getDbPath()
           const result = await ipcRenderer.invoke('export-db', dbPath)
           if (!result.success && !result.cancelled) {
             alert('⚠️ שגיאה בגיבוי: ' + result.error)
@@ -185,7 +187,7 @@ function Settings() {
       setDeleteMessage('🔄 מוחק נתונים...')
 
       try {
-        const dbPath = path.join(os.homedir(), 'AppData', 'Roaming', 'proton', 'proton.db')
+        const dbPath = getDbPath()
         
         // סגור את ה-Database
         db.close()
@@ -536,7 +538,7 @@ function About() {
         ),
         React.createElement('div', null,
           React.createElement('p', { style: { fontSize: 20, fontWeight: 'bold', color: '#0F172A', marginBottom: 2 } }, 'פרוטון'),
-          React.createElement('p', { style: { fontSize: 13, color: '#64748B', marginBottom: 2 } }, 'v0.3.1 Beta'),
+          React.createElement('p', { style: { fontSize: 13, color: '#64748B', marginBottom: 2 } }, 'v' + APP_VERSION + ' · מבוסס על פרוטון מאת excelnik, GPL v3'),
           React.createElement('p', { style: { fontSize: 13, color: '#475569' } }, 'מערכת ניהול פיננסי אישי'),
         ),
       ),

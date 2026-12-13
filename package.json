@@ -1,32 +1,37 @@
 {
-  "name": "proton",
-  "version": "0.3.1",
-  "description": "פרוטון - מערכת ניהול פיננסי",
+  "name": "pruton-personal",
+  "version": "1.0.0-alpha.0",
+  "description": "פרוטון אישי - ניהול פיננסי למשק הבית (מבוסס על פרוטון מאת excelnik)",
   "main": "electron/main.js",
-  "author": "excelnik",
+  "author": "dovid-mendelowitz",
   "scripts": {
     "start": "electron .",
     "dev": "concurrently \"npm run webpack:watch\" \"wait-on dist/bundle.js && electron .\"",
     "webpack:watch": "webpack --watch",
     "webpack:build": "webpack --mode production",
-    "dist": "npm run webpack:build && electron-builder"
+    "dist": "npm run webpack:build && electron-builder",
+    "test": "node scripts/run-tests.js",
+    "setup": "node scripts/setup-native.js"
   },
   "build": {
-    "appId": "com.proton.finance",
-    "productName": "Pruton",
+    "appId": "com.pruton.personal",
+    "productName": "Pruton Personal",
     "icon": "assets/icon.ico",
     "directories": {
       "output": "dist-app"
     },
     "win": {
       "target": "nsis",
-      "artifactName": "Pruton.Setup.exe"
+      "artifactName": "Pruton-Personal-Setup-${version}.exe"
     },
     "files": [
       "electron/**/*",
       "dist/**/*",
       "public/**/*",
       "src/db/**/*",
+      "src/appPaths.js",
+      "src/lib/**/*",
+      "src/core/**/*",
       "assets/**/*",
       "node_modules/**/*",
       "package.json",
@@ -34,7 +39,7 @@
     ],
     "publish": {
       "provider": "github",
-      "owner": "excelnik",
+      "owner": "dovid-mendelowitz",
       "repo": "proton"
     }
   },
@@ -59,5 +64,9 @@
     "wait-on": "^7.2.0",
     "webpack": "^5.0.0",
     "webpack-cli": "^5.0.0"
+  },
+  "license": "GPL-3.0",
+  "overrides": {
+    "read-config-file": "6.4.0"
   }
 }

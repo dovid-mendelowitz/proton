@@ -5,8 +5,8 @@ const os = require('os')
 const { formatLocalDate } = require('../lib/dateUtils.js')
 
 // נתיב ה-DB
-const DB_DIR = process.env.PROTON_DB_PATH
-  ?? path.join(os.homedir(), 'AppData', 'Roaming', 'proton')
+const { getDataDir } = require('../appPaths.js')
+const DB_DIR = getDataDir()
 
 if (!fs.existsSync(DB_DIR)) {
   fs.mkdirSync(DB_DIR, { recursive: true })

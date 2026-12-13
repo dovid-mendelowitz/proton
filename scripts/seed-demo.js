@@ -16,8 +16,8 @@ const Database = require('better-sqlite3')
 const path = require('path')
 const os = require('os')
 
-const DB_DIR = process.env.PROTON_DB_PATH
-  ?? path.join(os.homedir(), 'AppData', 'Roaming', 'proton')
+const { getDataDir } = require('../src/appPaths.js')
+const DB_DIR = getDataDir()
 const db = new Database(path.join(DB_DIR, 'proton.db'))
 db.pragma('foreign_keys = ON')
 

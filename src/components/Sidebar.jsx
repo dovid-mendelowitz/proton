@@ -1,4 +1,5 @@
 const React = require('react')
+const APP_VERSION = require('../../package.json').version
 
 const NAV_ITEMS = [
   { id: 'dashboard',    icon: '🏠', label: 'דשבורד',        group: 'כללי' },
@@ -29,7 +30,7 @@ function Sidebar({ currentPage, onNavigate }) {
       React.createElement('div', { style: styles.logoIcon }, 'P'),
       React.createElement('div', null,
         React.createElement('p', { style: styles.logoTitle }, 'פרוטון'),
-        React.createElement('p', { style: styles.logoSub }, 'v0.3.1 בטא'),
+        React.createElement('p', { style: styles.logoSub }, 'v' + APP_VERSION),
       )
     ),
     React.createElement('nav', { style: styles.nav },
