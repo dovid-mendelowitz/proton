@@ -7,6 +7,7 @@ const NAV_ITEMS = [
   { id: 'transactions', icon: '💸', label: 'תנועות',         group: 'כללי' },
   { id: 'import',       icon: '📥', label: 'ייבוא מהבנק',    group: 'כללי' },
   { id: 'categorize',   icon: '🏷️', label: 'סיווג תנועות',   group: 'כללי' },
+  { id: 'insights',     icon: '💡', label: 'תובנות',         group: 'ניהול שוטף' },
   { id: 'budget',       icon: '📊', label: 'תכנון תקציב',    group: 'ניהול שוטף' },
   { id: 'forecast',     icon: '🔮', label: 'תחזית תזרים',    group: 'ניהול שוטף' },
   { id: 'maaser',       icon: '🕍', label: 'מעשרות',         group: 'ניהול שוטף' },
