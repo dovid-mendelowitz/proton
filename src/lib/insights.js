@@ -78,6 +78,7 @@ function computeInsights(db, options = {}) {
   const catRows = db.prepare(`
     SELECT COALESCE(p.id, c.id) AS id, COALESCE(p.name, c.name, 'ללא קטגוריה') AS name,
            COALESCE(p.icon, c.icon) AS icon, COALESCE(p.color, c.color) AS color,
+           COALESCE(p.is_active, c.is_active, 1) AS is_active,
            ${monthExpr} AS month, SUM(t.amount) AS total, COUNT(*) AS cnt
     FROM Transactions t
     LEFT JOIN Categories c ON c.id = t.category_id
@@ -88,7 +89,7 @@ function computeInsights(db, options = {}) {
   const catMap = new Map()
   for (const r of catRows) {
     const key = r.id ?? 0
-    if (!catMap.has(key)) catMap.set(key, { id: r.id, name: r.name, icon: r.icon, color: r.color, total: 0, count: 0, byMonth: {} })
+    if (!catMap.has(key)) catMap.set(key, { id: r.id, name: r.name, icon: r.icon, color: r.color, isActive: r.is_active !== 0, total: 0, count: 0, byMonth: {} })
     const c = catMap.get(key)
     c.total += r.total
     c.count += r.cnt
@@ -168,7 +169,8 @@ function computeInsights(db, options = {}) {
 
   // ── הצעת תקציב: חציון חודשי לכל קטגוריה ──
   const suggestedBudget = categories
-    .filter(c => c.id != null && c.monthlyMedian > 0)
+    // מסך התקציב מציג רק קטגוריות פעילות — יעד לקטגוריה מושבתת היה נשאר בלתי נראה
+    .filter(c => c.id != null && c.isActive && c.monthlyMedian > 0)
     .map(c => ({ category_id: c.id, name: c.name, icon: c.icon, amount: Math.ceil(c.monthlyMedian / 10) * 10 }))
 
   const data = { range, from, to, endMonth, activeMonths, monthly, totals, averages, categories, merchants: merchants.slice(0, 15), recurring, recurringMonthly, uncategorized, largeExpenses, largeThreshold, budget, suggestedBudget }

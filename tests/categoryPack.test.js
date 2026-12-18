@@ -11,10 +11,11 @@ function makeDb() {
       type TEXT NOT NULL CHECK(type IN ('Income','Expense','Savings')), icon TEXT, color TEXT,
       is_active INTEGER NOT NULL DEFAULT 1, sort_order INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE Automation_Rules (id INTEGER PRIMARY KEY AUTOINCREMENT, original_string TEXT, cleaned_name TEXT,
-      category_id INTEGER, match_type TEXT, priority INTEGER, use_count INTEGER);
+      category_id INTEGER, match_type TEXT, priority INTEGER, use_count INTEGER, account_id INTEGER,
+      min_amount REAL, max_amount REAL, valid_from TEXT, valid_to TEXT, enabled INTEGER NOT NULL DEFAULT 1);
     CREATE TABLE Budget_Goals (id INTEGER PRIMARY KEY AUTOINCREMENT, category_id INTEGER NOT NULL, budget_period TEXT NOT NULL,
       planned_amount REAL NOT NULL DEFAULT 0, UNIQUE(category_id, budget_period));
-    CREATE TABLE Transactions (id INTEGER PRIMARY KEY AUTOINCREMENT, transaction_date TEXT, value_date TEXT,
+    CREATE TABLE Transactions (id INTEGER PRIMARY KEY AUTOINCREMENT, transaction_date TEXT, value_date TEXT, account_id INTEGER,
       transaction_type TEXT, amount REAL, business_entity TEXT, category_id INTEGER, is_budgetary INTEGER NOT NULL DEFAULT 1);
   `)
   return db
@@ -121,6 +122,33 @@ test('computeInsights summarizes months, categories, recurring and budget', () =
   const n = applySuggestedBudget(db, d.suggestedBudget, '2026-07')
   assert.equal(n, 1)
   assert.equal(applySuggestedBudget(db, d.suggestedBudget, '2026-07'), 0)
+})
+
+test('recategorize respects existing rule scopes (disabled / other account)', () => {
+  const db = makeDb()
+  db.prepare("INSERT INTO Categories (name, type) VALUES ('אחר','Expense')").run()
+  db.prepare("INSERT INTO Automation_Rules (original_string, cleaned_name, category_id, match_type, account_id) VALUES ('שופרסל דיל','שופרסל דיל',1,'contains',10)").run()
+  db.prepare("INSERT INTO Automation_Rules (original_string, cleaned_name, category_id, match_type, enabled) VALUES ('ירקות השוק','ירקות השוק',1,'contains',0)").run()
+  const ins = db.prepare('INSERT INTO Transactions (transaction_date, account_id, transaction_type, amount, business_entity) VALUES (?,?,?,?,?)')
+  ins.run('2026-05-03', 20, 'Expense', 300, 'שופרסל דיל')
+  ins.run('2026-05-04', 10, 'Expense', 300, 'שופרסל דיל')
+  ins.run('2026-05-05', 20, 'Expense', 80, 'ירקות השוק')
+  const s = applyCategoryPack(db, pack, { recategorize: true })
+  assert.equal(s.transactionsCategorized, 1)
+  assert.equal(db.prepare('SELECT category_id FROM Transactions WHERE id=1').get().category_id, null)
+  assert.equal(db.prepare('SELECT category_id FROM Transactions WHERE id=2').get().category_id, 1)
+  assert.equal(db.prepare('SELECT category_id FROM Transactions WHERE id=3').get().category_id, null)
+})
+
+test('suggested budget skips inactive categories', () => {
+  const db = makeDb()
+  db.prepare("INSERT INTO Categories (name, type, is_active) VALUES ('ישן','Expense',0)").run()
+  db.prepare("INSERT INTO Categories (name, type) VALUES ('פעיל','Expense')").run()
+  const ins = db.prepare('INSERT INTO Transactions (transaction_date, transaction_type, amount, business_entity, category_id) VALUES (?,?,?,?,?)')
+  for (const m of ['01', '02', '03']) { ins.run(`2026-${m}-05`, 'Expense', 100, 'א', 1); ins.run(`2026-${m}-06`, 'Expense', 200, 'ב', 2) }
+  const d = computeInsights(db, { endMonth: '2026-03', months: 3 })
+  assert.ok(d.categories.some(c => c.name === 'ישן'))
+  assert.deepEqual(d.suggestedBudget.map(b => b.name), ['פעיל'])
 })
 
 test('computeInsights handles an empty database', () => {

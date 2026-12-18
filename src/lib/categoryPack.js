@@ -1,6 +1,6 @@
 // ייבוא "חבילת קטגוריות" — קובץ JSON שמכיל עץ קטגוריות, חוקי סיווג לפי בית עסק ויעדי תקציב חודשיים.
 // החבילה נוצרת מחוץ לתוכנה (למשל ע"י כלי ניתוח של דפי בנק ואשראי) ומוחלת כאן בטרנזקציה אחת.
-const { findBestMerchantRule } = require('./transactionRules.js')
+const { findScopedMerchantRule } = require('./transactionRules.js')
 
 const PACK_FORMAT = 'proton-category-pack'
 const PACK_VERSION = 1
@@ -159,12 +159,15 @@ const TYPE_FOR_TX = { Income: 'Income', Expense: 'Expense', Savings: 'Savings' }
 function recategorizeUncategorized(db, rules, summary) {
   if (!rules.length) return
   const catTypes = new Map(db.prepare('SELECT id, type FROM Categories').all().map(c => [c.id, c.type]))
-  const rows = db.prepare(`SELECT id, business_entity, transaction_type FROM Transactions
+  const hasAccount = hasColumn(db, 'Transactions', 'account_id')
+  const rows = db.prepare(`SELECT id, business_entity, transaction_type, amount, transaction_date${hasAccount ? ', account_id' : ''} FROM Transactions
     WHERE category_id IS NULL AND COALESCE(transaction_type,'') <> 'Transfer'
       AND business_entity IS NOT NULL AND TRIM(business_entity) <> ''`).all()
   const upd = db.prepare('UPDATE Transactions SET category_id=? WHERE id=?')
   for (const tx of rows) {
-    const rule = findBestMerchantRule(tx.business_entity, rules)
+    // אותה בדיקת היקף כמו במסך הייבוא: חוק מושבת או מוגבל לחשבון/סכום/תאריך לא יחול מחוץ להיקפו
+    const context = { accountId: tx.account_id ?? null, amount: tx.amount, date: tx.transaction_date || null }
+    const rule = findScopedMerchantRule(tx.business_entity, rules, context).rule
     if (!rule) continue
     const want = TYPE_FOR_TX[tx.transaction_type]
     if (want && catTypes.get(rule.category_id) !== want) continue

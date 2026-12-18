@@ -22,7 +22,9 @@ function nextMonth(m) {
 }
 
 function latestDataMonth() {
-  const row = db.prepare("SELECT MAX(substr(transaction_date,1,7)) AS m FROM Transactions WHERE transaction_type IN ('Income','Expense')").get()
+  // אותה עמודת תאריך כמו בחישוב התובנות (תאריך עסקה או תאריך ערך)
+  const col = getDateColumn()
+  const row = db.prepare(`SELECT MAX(substr(${col},1,7)) AS m FROM Transactions WHERE transaction_type IN ('Income','Expense')`).get()
   if (row && row.m) return row.m
   const d = new Date()
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
