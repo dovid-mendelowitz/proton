@@ -1,6 +1,7 @@
 const React = require('react')
 const { useState, useEffect } = React
 const db = require('../db/index.js')
+const { validatePack, summarizePack, applyCategoryPack } = require('../lib/categoryPack.js')
 
 function Categories() {
   const [categories, setCategories] = useState([])
@@ -9,6 +10,7 @@ function Categories() {
   const [parentCat, setParentCat] = useState(null)
   const [filterType, setFilterType] = useState('all')
   const [expandedCat, setExpandedCat] = useState(null)
+  const [showPackImport, setShowPackImport] = useState(false)
 
   useEffect(() => {
     const handler = e => {
@@ -113,6 +115,11 @@ function Categories() {
           onClick: () => sortAlpha(),
           title: 'מיין א-ת',
         }, 'מיין א-ת'),
+        React.createElement('button', {
+          style: styles.btnSecondary,
+          onClick: () => setShowPackImport(true),
+          title: 'ייבוא קטגוריות, חוקי סיווג ותקציב מקובץ חבילה (JSON)',
+        }, '📦 ייבוא חבילה'),
         React.createElement('button', {
           style: styles.btnPrimary,
           onClick: () => { setEditCat(null); setParentCat(null); setShowModal(true) },
@@ -221,6 +228,109 @@ function Categories() {
       onClose: () => { setShowModal(false); setEditCat(null); setParentCat(null) },
       onSave: () => { setShowModal(false); setEditCat(null); setParentCat(null); loadCategories() },
     }),
+    showPackImport && React.createElement(PackImportModal, {
+      onClose: () => setShowPackImport(false),
+      onDone: () => loadCategories(),
+    }),
+  )
+}
+
+// ─── ייבוא חבילת קטגוריות ────────────────────────────────────────────────
+
+function currentMonth() {
+  const d = new Date()
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
+}
+
+function PackImportModal({ onClose, onDone }) {
+  const [pack, setPack] = useState(null)
+  const [fileName, setFileName] = useState('')
+  const [errors, setErrors] = useState([])
+  const [opts, setOpts] = useState({ applyRules: true, overwriteRules: false, setBudget: true, budgetMonth: currentMonth(), recategorize: true })
+  const [result, setResult] = useState(null)
+  const set = (k, v) => setOpts(o => ({ ...o, [k]: v }))
+
+  function handleFile(e) {
+    const file = e.target.files && e.target.files[0]
+    if (!file) return
+    setFileName(file.name)
+    setResult(null)
+    const reader = new FileReader()
+    reader.onload = () => {
+      try {
+        const parsed = JSON.parse(String(reader.result).replace(/^\uFEFF/, ''))
+        const errs = validatePack(parsed)
+        setErrors(errs)
+        setPack(errs.length ? null : parsed)
+      } catch {
+        setErrors(['הקובץ אינו JSON תקין'])
+        setPack(null)
+      }
+    }
+    reader.readAsText(file, 'utf-8')
+  }
+
+  function handleApply() {
+    try {
+      const summary = applyCategoryPack(db, pack, {
+        applyRules: opts.applyRules,
+        overwriteRules: opts.overwriteRules,
+        budgetPeriod: opts.setBudget ? opts.budgetMonth : null,
+        recategorize: opts.applyRules && opts.recategorize,
+      })
+      setResult(summary)
+      onDone()
+    } catch (err) {
+      setErrors([err.message])
+    }
+  }
+
+  const info = pack ? summarizePack(pack) : null
+  const check = (key, label, disabled) => React.createElement('label', { style: { fontSize: 13, color: disabled ? '#94A3B8' : '#334155', cursor: 'pointer', display: 'block', marginBottom: 6 } },
+    React.createElement('input', { type: 'checkbox', checked: !!opts[key], disabled, onChange: e => set(key, e.target.checked), style: { marginLeft: 8 } }),
+    label)
+
+  return React.createElement('div', { style: styles.overlay },
+    React.createElement('div', { style: { ...styles.modal, maxWidth: 520 } },
+      React.createElement('div', { style: styles.modalHeader },
+        React.createElement('h2', { style: styles.modalTitle }, '📦 ייבוא חבילת קטגוריות'),
+        React.createElement('button', { style: styles.closeBtn, onClick: onClose }, '✕'),
+      ),
+      React.createElement('div', { style: styles.modalBody },
+        React.createElement('p', { style: { fontSize: 12, color: '#64748B', marginBottom: 12, lineHeight: 1.6 } },
+          'חבילה מכילה עץ קטגוריות, חוקי זיהוי לפי בית עסק ויעדי תקציב חודשיים. קטגוריות קיימות באותו שם לא ישוכפלו — רק יושלמו תתי-קטגוריות חסרות.'),
+        React.createElement('input', { type: 'file', accept: '.json,application/json', onChange: handleFile, style: { fontSize: 13, marginBottom: 12 } }),
+        errors.length > 0 && React.createElement('div', { style: { backgroundColor: '#FEF2F2', color: '#B91C1C', fontSize: 12, borderRadius: 8, padding: 10, marginBottom: 12 } },
+          errors.map((e, i) => React.createElement('div', { key: i }, e))),
+        info && !result && React.createElement('div', null,
+          React.createElement('div', { style: { backgroundColor: '#F8FAFC', border: '1px solid #E2E8F0', borderRadius: 10, padding: 12, marginBottom: 14, fontSize: 13, color: '#334155', lineHeight: 1.8 } },
+            React.createElement('div', { style: { fontWeight: 600 } }, fileName),
+            pack.description && React.createElement('div', { style: { fontSize: 12, color: '#64748B' } }, pack.description),
+            React.createElement('div', null, `${info.categories} קטגוריות · ${info.subcategories} תתי-קטגוריות · ${info.rules} חוקי סיווג`),
+            info.budgetLines > 0 && React.createElement('div', null, `תקציב מוצע: ${info.budgetMonthly.toLocaleString('he-IL')} ₪ לחודש (${info.budgetLines} שורות)`),
+          ),
+          check('applyRules', 'הוסף חוקי סיווג לפי בית עסק'),
+          check('overwriteRules', 'עדכן חוקים קיימים לקטגוריה מהחבילה', !opts.applyRules),
+          check('recategorize', 'סווג עכשיו תנועות קיימות שאין להן קטגוריה', !opts.applyRules),
+          info.budgetLines > 0 && React.createElement('div', { style: { display: 'flex', alignItems: 'center', gap: 8 } },
+            check('setBudget', 'קבע יעדי תקציב לחודש'),
+            React.createElement('input', { type: 'month', value: opts.budgetMonth, disabled: !opts.setBudget, onChange: e => set('budgetMonth', e.target.value), style: { ...styles.input, width: 150, marginBottom: 6 } }),
+          ),
+        ),
+        result && React.createElement('div', { style: { backgroundColor: '#F0FDF4', border: '1px solid #BBF7D0', borderRadius: 10, padding: 12, fontSize: 13, color: '#166534', lineHeight: 1.9 } },
+          React.createElement('div', { style: { fontWeight: 700 } }, '✓ החבילה הוחלה'),
+          React.createElement('div', null, `נוצרו ${result.categoriesCreated} קטגוריות ו-${result.subcategoriesCreated} תתי-קטגוריות`),
+          React.createElement('div', null, `חוקי סיווג: ${result.rulesCreated} חדשים, ${result.rulesUpdated} עודכנו, ${result.rulesKept} קיימים נשמרו`),
+          result.rulesSkipped > 0 && React.createElement('div', null, `${result.rulesSkipped} חוקים דולגו (קטגוריה לא נמצאה)`),
+          result.budgetSet > 0 && React.createElement('div', null, `נקבעו ${result.budgetSet} יעדי תקציב`),
+          React.createElement('div', null, `סווגו ${result.transactionsCategorized} תנועות קיימות`),
+        ),
+      ),
+      React.createElement('div', { style: styles.modalFooter },
+        React.createElement('button', { style: styles.btnSecondary, onClick: onClose }, result ? 'סגור' : 'ביטול'),
+        !result && React.createElement('button', { style: { ...styles.btnPrimary, opacity: pack ? 1 : 0.4 }, disabled: !pack, onClick: handleApply }, 'החל חבילה'),
+      ),
+    )
   )
 }
 

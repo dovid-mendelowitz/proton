@@ -17,6 +17,7 @@ const Savings = require('./pages/Savings.jsx')
 const NetWorth = require('./pages/NetWorth.jsx')
 const Recurring = require('./pages/Recurring.jsx')
 const Categories = require('./pages/Categories.jsx')
+const Insights = require('./pages/Insights.jsx')
 
 function App() {
   const [currentPage, setCurrentPage] = useState('dashboard')
@@ -193,6 +194,7 @@ function App() {
       '0': 'networth',
       'מ': 'maaser',  'm': 'maaser', 'n': 'maaser',
       'ק': 'categories', 'k': 'categories',
+      'ת': 'insights', 'ן': 'insights', 'i': 'insights',
       'ח': 'accounts',  'j': 'accounts',
       'ה': 'settings',  'h': 'settings',  'v': 'settings',
     }
@@ -223,6 +225,7 @@ function App() {
     if (currentPage === 'networth') return React.createElement(NetWorth)
     if (currentPage === 'recurring') return React.createElement(Recurring)
     if (currentPage === 'categories') return React.createElement(Categories)
+    if (currentPage === 'insights') return React.createElement(Insights, { onNavigate: setCurrentPage })
     return React.createElement(Dashboard, { selectedMonth: planningMonth, setSelectedMonth: setPlanningMonth })
   }
 
